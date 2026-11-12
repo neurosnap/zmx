@@ -11,6 +11,10 @@ Use spec: https://common-changelog.org/
 - `zmx create` starts a session without attaching
 - `zmx run <name> --vt` preserves terminal escape sequences in the command output
 
+### Fixed
+
+- Pick up a light/dark theme switch that happened while the session was detached
+
 ## v1.0.2 - 2026-11-24
 
 ### Fixed

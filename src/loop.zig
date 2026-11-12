@@ -242,6 +242,18 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
     }
 }
 
+/// Asks the terminal for its light/dark scheme.
+const color_scheme_query = "\x1b[?996n";
+
+fn queueColorSchemeQuery(gpa: std.mem.Allocator, client: *Client, term: *ghostty_vt.Terminal) void {
+    if (!term.modes.get(.report_color_scheme)) return;
+    ipc.appendMessage(gpa, &client.write_buf, .Output, color_scheme_query) catch |err| {
+        std.log.warn("failed to buffer color scheme query err={s}", .{@errorName(err)});
+        return;
+    };
+    client.has_pending_output = true;
+}
+
 fn initTerminal(gpa: std.mem.Allocator, io: std.Io, size: ipc.Resize, cfg: *const Cfg) !ghostty_vt.Terminal {
     return ghostty_vt.Terminal.init(io, gpa, .{
         .cols = size.cols,
@@ -1081,6 +1093,11 @@ pub const Daemon = struct {
             }
         }
 
+        // The program may have missed a light/dark switch while detached.
+        if (is_leader) {
+            queueColorSchemeQuery(gpa, client, term);
+        }
+
         // only resize if leader
         if (is_leader) {
             var ws = resize.winsize();
@@ -1662,6 +1679,32 @@ test "a remaining attached terminal takes over when the leader disconnects" {
     daemon.handleDetach(alloc, leader, 1);
     try std.testing.expectEqual(follower.socket_fd, daemon.leader_client_fd);
     try std.testing.expectEqual(.Resize, std.mem.bytesToValue(ipc.Header, follower.write_buf.items).tag);
+}
+
+test "attach asks for the color scheme only when the program subscribed" {
+    const alloc = std.testing.allocator;
+    var term = try ghostty_vt.Terminal.init(std.testing.io, alloc, .{ .cols = 80, .rows = 24 });
+    defer term.deinit(alloc);
+    var stream = term.vtStream();
+    defer stream.deinit();
+
+    const fds = try lib_posix.pipe2(.{});
+    defer lib_posix.close(fds[1]);
+    const client = try testClient(alloc, fds[0], true);
+    defer {
+        client.deinit(alloc);
+        alloc.destroy(client);
+    }
+
+    // Not subscribed: send nothing.
+    queueColorSchemeQuery(alloc, client, &term);
+    try std.testing.expectEqual(@as(usize, 0), client.write_buf.items.len);
+    try std.testing.expect(!client.has_pending_output);
+
+    stream.nextSlice("\x1b[?2031h");
+    queueColorSchemeQuery(alloc, client, &term);
+    try std.testing.expect(client.has_pending_output);
+    try std.testing.expect(std.mem.endsWith(u8, client.write_buf.items, color_scheme_query));
 }
 
 test "send queues PTY input without changing leader" {
