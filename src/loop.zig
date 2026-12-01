@@ -14,6 +14,7 @@ const builtin = @import("builtin");
 const terminal = @import("terminal.zig");
 const ghostty_vt = terminal.ghostty_vt;
 const capabilities = @import("capabilities.zig");
+const SessionMetadata = @import("session_metadata.zig");
 
 /// clientLoop sends ipc commands to its corresponding daemon.  It uses poll() as its non-blocking
 /// mechanism. It will send stdin to the daemon and receive stdout from the daemon.
@@ -266,7 +267,7 @@ fn daemonLoop(daemon: *Daemon, gpa: std.mem.Allocator, io: std.Io, server_sock_f
     var term = try initTerminal(gpa, io, init_size, daemon.cfg);
     defer term.deinit(gpa);
 
-    var capability_session = capabilities.Session.init(gpa);
+    var capability_session = capabilities.Session.init(gpa, &daemon.metadata);
     defer capability_session.deinit();
 
     var vt_stream = capabilities.initStream(&term, &capability_session, daemon.capabilityReplies());
@@ -393,7 +394,6 @@ fn daemonLoop(daemon: *Daemon, gpa: std.mem.Allocator, io: std.Io, server_sock_f
                 } else {
                     // Feed PTY output to terminal emulator for state tracking
                     vt_stream.nextSlice(buf[0..n]);
-                    daemon.setPwd(&term);
                     daemon.has_pty_output = true;
 
                     // When no real terminal client has attached yet, respond to
@@ -511,7 +511,7 @@ fn daemonLoop(daemon: *Daemon, gpa: std.mem.Allocator, io: std.Io, server_sock_f
                     switch (msg.header.tag) {
                         .Input => try daemon.handleInput(gpa, client, msg.payload),
                         .Send => daemon.handleSend(gpa, msg.payload),
-                        .Output => try daemon.handleOutput(gpa, msg.payload, &term, &vt_stream),
+                        .Output => try daemon.handleOutput(gpa, msg.payload, &vt_stream),
                         .Init => try daemon.handleInit(gpa, client, pty_fd, &term, msg.payload),
                         .Switch => try daemon.handleSwitch(gpa, msg.payload),
                         .Resize => try daemon.handleResize(gpa, client, pty_fd, &term, msg.payload),
@@ -526,7 +526,7 @@ fn daemonLoop(daemon: *Daemon, gpa: std.mem.Allocator, io: std.Io, server_sock_f
                         .Kill => {
                             break :daemon_loop;
                         },
-                        .Info => try daemon.handleInfo(gpa, client, &term),
+                        .Info => try daemon.handleInfo(gpa, client),
                         .LabelGet => try daemon.handleLabelGet(gpa, client),
                         .LabelSet => try daemon.handleLabelSet(gpa, client, msg.payload),
                         .LabelClear => try daemon.handleLabelClear(gpa, client),
@@ -665,18 +665,7 @@ pub const Daemon = struct {
     running: bool = true,
     pid: i32 = undefined,
     command: ?[]const []const u8 = null,
-    /// The session's working directory in OSC 7 form, `file://<host><path>`.
-    /// Kept as a URI rather than a path so `zmx list` shows the host, which is
-    /// what tells you a session is inside SSH. Points into `cwd_buf` once set,
-    /// so a Daemon must not be copied by value after that.
-    cwd: []const u8 = "",
-    /// The same directory as a path that can be opened: percent-decoding
-    /// applied, scheme and host stripped. Empty when the cwd is on another
-    /// host, since then it names no directory here and nothing should chdir
-    /// into it. Points into `cwd_path_buf`.
-    cwd_path: []const u8 = "",
-    cwd_buf: [std.fs.max_path_bytes]u8 = undefined,
-    cwd_path_buf: [std.fs.max_path_bytes]u8 = undefined,
+    metadata: SessionMetadata = .{},
     has_pty_output: bool = false,
     created_at: u64, // unix timestamp (ns)
     is_task_mode: bool = false, // flag for when session is run as a task
@@ -833,18 +822,16 @@ pub const Daemon = struct {
         var keep_fds_open = [_]i32{ server_sock_fd, dir.handle, log_fd };
         const cmd = try daemonize.createCmdZ(self.shell, self.is_task_mode, self.command);
 
-        // `cwd_path` is the decoded path, and is empty when the cwd is on
-        // another host: OSC 7 crosses SSH boundaries, so a session that ssh'd
-        // elsewhere reports a directory that does not exist on this machine.
-        std.log.info("checking pwd={s} path={s}", .{ self.cwd, self.cwd_path });
-        if (self.cwd_path.len > 0) {
-            const pwd_dir = std.Io.Dir.openDirAbsolute(io, self.cwd_path, .{}) catch |err| blk: {
-                std.log.warn("failed to open dir={s} err={s}", .{ self.cwd_path, @errorName(err) });
+        // A remote working directory cannot be opened on this machine.
+        std.log.info("checking pwd={s} path={s}", .{ self.metadata.directory_uri, self.metadata.local_directory });
+        if (self.metadata.local_directory.len > 0) {
+            const pwd_dir = std.Io.Dir.openDirAbsolute(io, self.metadata.local_directory, .{}) catch |err| blk: {
+                std.log.warn("failed to open dir={s} err={s}", .{ self.metadata.local_directory, @errorName(err) });
                 break :blk null;
             };
             if (pwd_dir) |pdir| {
                 defer std.Io.Dir.close(pdir, io);
-                std.log.info("set directory dir={s}", .{self.cwd_path});
+                std.log.info("set directory dir={s}", .{self.metadata.local_directory});
                 try std.process.setCurrentDir(io, pdir);
             }
         }
@@ -1012,12 +999,12 @@ pub const Daemon = struct {
                 // in the right directory. A remote cwd is left out: it names no
                 // directory here, so the new session is better off with the
                 // attaching client's own cwd than with a path it cannot enter.
-                if (self.cwd.len > 0 and self.cwd_path.len > 0) {
-                    var payload = gpa.alloc(u8, session_name.len + 1 + self.cwd.len) catch return;
+                if (self.metadata.directory_uri.len > 0 and self.metadata.local_directory.len > 0) {
+                    var payload = gpa.alloc(u8, session_name.len + 1 + self.metadata.directory_uri.len) catch return;
                     defer gpa.free(payload);
                     @memcpy(payload[0..session_name.len], session_name);
                     payload[session_name.len] = '\n';
-                    @memcpy(payload[session_name.len + 1 ..], self.cwd);
+                    @memcpy(payload[session_name.len + 1 ..], self.metadata.directory_uri);
                     ipc.appendMessage(gpa, &client.write_buf, .Switch, payload) catch |err| {
                         std.log.warn(
                             "failed to buffer terminal state for client err={s}",
@@ -1199,9 +1186,7 @@ pub const Daemon = struct {
         };
     }
 
-    pub fn handleInfo(self: *Daemon, gpa: std.mem.Allocator, client: *Client, term: *ghostty_vt.Terminal) !void {
-        self.setPwd(term);
-
+    pub fn handleInfo(self: *Daemon, gpa: std.mem.Allocator, client: *Client) !void {
         // zeroes() so asBytes() doesn't ship struct padding + unused cmd/cwd
         // tail bytes (daemon stack contents) to clients.
         var info = std.mem.zeroes(ipc.Info);
@@ -1243,21 +1228,20 @@ pub const Daemon = struct {
             }
         }
 
-        info.cwd_len = @intCast(@min(self.cwd.len, ipc.MAX_CWD_LEN));
-        @memcpy(info.cwd[0..info.cwd_len], self.cwd[0..info.cwd_len]);
+        info.cwd_len = @intCast(@min(self.metadata.directory_uri.len, ipc.MAX_CWD_LEN));
+        @memcpy(info.cwd[0..info.cwd_len], self.metadata.directory_uri[0..info.cwd_len]);
 
         try ipc.appendMessage(gpa, &client.write_buf, .Info, std.mem.asBytes(&info));
         client.has_pending_output = true;
     }
 
     pub fn handleHistory(
-        self: *Daemon,
+        _: *Daemon,
         gpa: std.mem.Allocator,
         client: *Client,
         term: *ghostty_vt.Terminal,
         payload: []const u8,
     ) !void {
-        self.setPwd(term);
         const format: util.HistoryFormat = if (payload.len > 0)
             @fromBackingInt(@intCast(payload[0]))
         else
@@ -1273,7 +1257,7 @@ pub const Daemon = struct {
     }
 
     pub fn handleCapture(
-        self: *Daemon,
+        _: *Daemon,
         gpa: std.mem.Allocator,
         client: *Client,
         term: *ghostty_vt.Terminal,
@@ -1282,7 +1266,6 @@ pub const Daemon = struct {
         if (payload.len != @sizeOf(ipc.Capture)) return;
         const request = std.mem.bytesToValue(ipc.Capture, payload);
         const format = std.enums.fromInt(util.HistoryFormat, request.format) orelse return;
-        self.setPwd(term);
         const output = util.serializeTerminalRange(gpa, term, format, request.rows);
         defer if (output) |text| gpa.free(text);
         try ipc.appendMessage(gpa, &client.write_buf, .Capture, output orelse "");
@@ -1327,54 +1310,8 @@ pub const Daemon = struct {
         std.log.debug("run command len={d}", .{payload.len});
     }
 
-    /// Store the session's working directory as a plain path.
-    ///
-    /// Accepts either an OSC 7 value (`file://<host><path>`, percent-encoded)
-    /// or a path. Decoding here rather than at each use keeps `zmx list`
-    /// printing a path and lets the chdir on session create find directories
-    /// whose names needed escaping.
-    ///
-    /// The value is copied, so callers may pass a temporary.
-    pub fn setCwd(self: *Daemon, value: []const u8) void {
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        var host_buf: [std.posix.HOST_NAME_MAX]u8 = undefined;
-        const hostname = std.posix.gethostname(&host_buf) catch "";
-        const cwd = util.parseOsc7Cwd(&buf, value, hostname) orelse {
-            std.log.warn("ignoring unusable cwd={s}", .{value});
-            return;
-        };
-
-        // Store the URI form. A caller that handed us a plain path gets one
-        // built here, so `cwd` has the same shape no matter the source. A value
-        // that already was a URI is kept verbatim, so `list` shows what the
-        // shell actually reported.
-        self.cwd = if (std.fs.path.isAbsolute(value))
-            util.toOsc7Cwd(&self.cwd_buf, value, hostname) orelse return
-        else blk: {
-            if (value.len > self.cwd_buf.len) return;
-            @memcpy(self.cwd_buf[0..value.len], value);
-            break :blk self.cwd_buf[0..value.len];
-        };
-
-        // Only keep an openable path when it names a directory on this host.
-        if (cwd.is_local and cwd.path.len <= self.cwd_path_buf.len) {
-            @memcpy(self.cwd_path_buf[0..cwd.path.len], cwd.path);
-            self.cwd_path = self.cwd_path_buf[0..cwd.path.len];
-        } else {
-            self.cwd_path = "";
-        }
-        std.log.info("set cwd={s} path={s}", .{ self.cwd, self.cwd_path });
-    }
-
-    fn setPwd(self: *Daemon, term: *ghostty_vt.Terminal) void {
-        const pwd = term.getPwd() orelse return;
-        if (std.mem.eql(u8, self.cwd, pwd)) return;
-        self.setCwd(pwd);
-    }
-
-    pub fn handleOutput(self: *Daemon, gpa: std.mem.Allocator, payload: []const u8, term: *ghostty_vt.Terminal, vt_stream: anytype) !void {
+    pub fn handleOutput(self: *Daemon, gpa: std.mem.Allocator, payload: []const u8, vt_stream: anytype) !void {
         vt_stream.nextSlice(payload);
-        self.setPwd(term);
         self.has_pty_output = true;
         for (self.clients.items) |client| {
             try ipc.appendMessage(gpa, &client.write_buf, .Output, payload);
@@ -1833,14 +1770,14 @@ test "handleInit queues the saved screen before capability restoration and unfin
     var term = try initTerminal(alloc, std.testing.io, .{ .cols = 80, .rows = 24 }, &cfg);
     defer term.deinit(alloc);
 
-    var host = capabilities.Session.init(alloc);
+    var host = capabilities.Session.init(alloc, &daemon.metadata);
     defer host.deinit();
 
     var stream = capabilities.initStream(&term, &host, daemon.capabilityReplies());
     defer stream.deinit();
 
     daemon.capability_stream = &stream;
-    stream.nextSlice("screen-survives\x1b]0;unfinished");
+    stream.nextSlice("\x1b]7;file://localhost/tmp\x07screen-survives\x1b]0;unfinished");
     daemon.has_pty_output = true;
 
     const pipes = try lib_posix.pipe2(.{});
@@ -1869,5 +1806,7 @@ test "handleInit queues the saved screen before capability restoration and unfin
         try std.testing.expectEqual(.Output, message.header.tag);
         try remaining.appendSlice(alloc, message.payload);
     }
+    try std.testing.expect(std.mem.startsWith(u8, remaining.items, "\x1b]7;file://localhost/tmp\x1b\\"));
+    try std.testing.expect(std.mem.indexOfScalar(u8, remaining.items, 0) == null);
     try std.testing.expect(std.mem.endsWith(u8, remaining.items, "\x1b]0;unfinished"));
 }
