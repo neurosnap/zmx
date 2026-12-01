@@ -6,6 +6,7 @@ const SessionMetadata = @import("session_metadata.zig");
 // Every daemon runs these handlers in field order.
 const States = struct {
     working_directory: @import("capabilities/working_directory.zig"),
+    program_status: @import("capabilities/program_status.zig") = .{},
 };
 
 pub fn initMetadata(metadata: *SessionMetadata, initial_directory: ?[]const u8) void {
@@ -243,5 +244,6 @@ test "a failed handler restore preserves queued output and later snapshots" {
 
 test {
     _ = @import("capabilities/test.zig");
+    _ = @import("capabilities/program_status_test.zig");
     _ = @import("capabilities/working_directory_test.zig");
 }

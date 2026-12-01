@@ -2,6 +2,7 @@ const std = @import("std");
 const Session = @import("test_session.zig").Session;
 const capabilities = @import("../capabilities.zig");
 const alloc = std.testing.allocator;
+const clear = "\x1b]7501;state=clear\x1b\\";
 
 test "OSC 7 restores the latest directory without a NUL sentinel" {
     var session: Session = .{};
@@ -11,13 +12,13 @@ test "OSC 7 restores the latest directory without a NUL sentinel" {
     const empty = try session.snapshot();
     defer alloc.free(empty);
 
-    try std.testing.expectEqualStrings("", empty);
+    try std.testing.expectEqualStrings(clear, empty);
     try std.testing.expect(session.term.getPwd() == null);
     session.stream.nextSlice("\x1b]7;file://localhost/old\x07\x1b]7;file://otherhost/new%20directory\x1b\\");
     const restored = try session.snapshot();
     defer alloc.free(restored);
 
-    try std.testing.expectEqualStrings("\x1b]7;file://otherhost/new%20directory\x1b\\", restored);
+    try std.testing.expectEqualStrings("\x1b]7;file://otherhost/new%20directory\x1b\\" ++ clear, restored);
     try std.testing.expectEqualStrings("file://otherhost/new%20directory", session.term.getPwd().?);
     try std.testing.expect(std.mem.indexOfScalar(u8, restored, 0) == null);
     try std.testing.expectEqualStrings("", session.input.items);
@@ -49,7 +50,7 @@ test "OSC 7 waits for the whole message across every split" {
             const restored = try session.snapshot();
             defer alloc.free(restored);
 
-            try std.testing.expectEqualStrings("\x1b]7;file://localhost/tmp\x1b\\", restored);
+            try std.testing.expectEqualStrings("\x1b]7;file://localhost/tmp\x1b\\" ++ clear, restored);
         }
     }
 }
@@ -64,12 +65,12 @@ test "OSC 7 follows terminal reset without keeping an older directory" {
     const cleared = try session.snapshot();
     defer alloc.free(cleared);
 
-    try std.testing.expectEqualStrings("", cleared);
+    try std.testing.expectEqualStrings(clear, cleared);
     session.stream.nextSlice("\x1b]7;file://localhost/recovered\x07");
     const recovered = try session.snapshot();
     defer alloc.free(recovered);
 
-    try std.testing.expectEqualStrings("\x1b]7;file://localhost/recovered\x1b\\", recovered);
+    try std.testing.expectEqualStrings("\x1b]7;file://localhost/recovered\x1b\\" ++ clear, recovered);
 }
 
 test "directory metadata starts from the launch path and follows accepted terminal reports" {
@@ -82,7 +83,7 @@ test "directory metadata starts from the launch path and follows accepted termin
     try std.testing.expectEqualStrings("/tmp/launch directory", session.metadata.local_directory);
     const before_report = try session.snapshot();
     defer alloc.free(before_report);
-    try std.testing.expectEqualStrings("", before_report);
+    try std.testing.expectEqualStrings(clear, before_report);
 
     session.stream.nextSlice("\x1b]7;file://localhost/tmp/new%20directory\x07");
     try std.testing.expectEqualStrings("file://localhost/tmp/new%20directory", session.metadata.directory_uri);
@@ -105,5 +106,5 @@ test "invalid reports and terminal reset preserve the last usable directory meta
     try std.testing.expect(session.term.getPwd() == null);
     const restored = try session.snapshot();
     defer alloc.free(restored);
-    try std.testing.expectEqualStrings("", restored);
+    try std.testing.expectEqualStrings(clear, restored);
 }
