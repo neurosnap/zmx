@@ -29,17 +29,17 @@ load test_helper
   wait_for_clients dev-worker 0
 }
 
-@test "run: creates a session" {
-  run "$ZMX" run test-create -d echo hello
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"session \"test-create\" created"* ]]
+@test "run: fails when the session does not exist" {
+  run "$ZMX" run test-missing -d echo hello
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"session \"test-missing\" not found"* ]]
 
-  wait_for_session test-create
   run "$ZMX" list --short
-  [[ "$output" == "test-create" ]]
+  [ -z "$output" ]
 }
 
 @test "run: sends command to existing session" {
+  create_session test-send
   "$ZMX" run test-send -d echo first
   wait_for_session test-send
 
@@ -51,12 +51,13 @@ load test_helper
 }
 
 @test "run: blocking returns after command completes" {
+  create_session test-blocking
   run timeout --foreground 5 env SHELL="$BASH" "$ZMX" run test-blocking echo hello
   [ "$status" -eq 0 ]
-  [[ "$output" == *"session \"test-blocking\" created"* ]]
 }
 
 @test "run: -d after the command is passed to the command" {
+  create_session test-dash-d
   run timeout --foreground 5 "$ZMX" run test-dash-d printf 'arg=%s\n' -d
   [ "$status" -eq 0 ]
   [[ "$output" != *"command sent"* ]]
@@ -65,11 +66,13 @@ load test_helper
 
 @test "run: --vt preserves terminal escape sequences" {
   local cmd=(sh -c 'printf "\033[31marg=%s\033[0m\033[K\n" "$1"; exit 7' sh --vt)
+  create_session test-plain
   run timeout --foreground 5 "$ZMX" run test-plain "${cmd[@]}"
   [ "$status" -eq 7 ]
   [[ "$output" == *"arg=--vt"* ]]
   [[ "$output" != *$'\033'* ]]
 
+  create_session test-vt
   run timeout --foreground 5 "$ZMX" run test-vt --vt "${cmd[@]}"
   [ "$status" -eq 7 ]
   [[ "$output" == *$'\033[31marg=--vt\033[0m\033[K'* ]]
@@ -112,6 +115,7 @@ load test_helper
 # ============================================================================
 
 @test "send: does not append CR by default" {
+  create_session test-send-raw
   "$ZMX" run test-send-raw -d echo ready
   wait_for_session test-send-raw
   wait_for_output test-send-raw ready
@@ -127,6 +131,7 @@ load test_helper
 }
 
 @test "send: requires text argument" {
+  create_session test-send-notext
   "$ZMX" run test-send-notext -d true
   wait_for_session test-send-notext
 
@@ -135,6 +140,7 @@ load test_helper
 }
 
 @test "send: accepts piped stdin" {
+  create_session test-send-pipe
   "$ZMX" run test-send-pipe -d echo ready
   wait_for_session test-send-pipe
   wait_for_output test-send-pipe ready
@@ -164,6 +170,7 @@ load test_helper
 }
 
 @test "list: shows session details" {
+  create_session test-list
   "$ZMX" run test-list -d echo hello
   wait_for_session test-list
 
@@ -174,7 +181,9 @@ load test_helper
 }
 
 @test "list --short: shows only session names" {
+  create_session test-short-a
   "$ZMX" run test-short-a -d true
+  create_session test-short-b
   "$ZMX" run test-short-b -d true
   wait_for_session test-short-a
   wait_for_session test-short-b
@@ -196,6 +205,7 @@ load test_helper
 # ============================================================================
 
 @test "kill: removes a session" {
+  create_session test-kill
   "$ZMX" run test-kill -d true
   wait_for_session test-kill
 
@@ -208,7 +218,9 @@ load test_helper
 }
 
 @test "kill: multiple sessions at once" {
+  create_session kill-a
   "$ZMX" run kill-a -d true
+  create_session kill-b
   "$ZMX" run kill-b -d true
   wait_for_session kill-a
   wait_for_session kill-b
@@ -220,6 +232,7 @@ load test_helper
 }
 
 @test "kill --force: removes socket file for dead session" {
+  create_session test-force
   "$ZMX" run test-force -d true
   wait_for_session test-force
 
@@ -246,6 +259,7 @@ load test_helper
 # ============================================================================
 
 @test "ZMX_DIR isolation: sessions in one dir are invisible to another" {
+  create_session test-isolated
   "$ZMX" run test-isolated -d true
   wait_for_session test-isolated
 
@@ -262,6 +276,7 @@ load test_helper
 # ============================================================================
 
 @test "history: captures session output" {
+  create_session test-hist
   "$ZMX" run test-hist -d echo "bats-marker-xyzzy"
   wait_for_session test-hist
   wait_for_output test-hist bats-marker-xyzzy
@@ -276,6 +291,7 @@ load test_helper
 # ============================================================================
 
 @test "wait: returns after session command completes" {
+  create_session test-wait
   "$ZMX" run test-wait -d echo done
   wait_for_session test-wait
   wait_for_output test-wait done
@@ -291,6 +307,7 @@ load test_helper
 
 @test "churn: create and kill 5 sessions in sequence" {
   for i in 1 2 3 4 5; do
+    create_session "churn-$i"
     "$ZMX" run "churn-$i" -d echo "iteration $i"
     wait_for_session "churn-$i"
     "$ZMX" kill "churn-$i"
@@ -307,6 +324,7 @@ load test_helper
 # ============================================================================
 
 @test "print: text appears in history" {
+  create_session test-print-hist
   "$ZMX" run test-print-hist -d echo ready
   wait_for_session test-print-hist
   wait_for_output test-print-hist ready
@@ -328,6 +346,7 @@ load test_helper
 
 @test "run: long command line does not truncate history when creating session" {
   local longcmd="echo 1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"
+  create_session test-long-cmd
   run "$ZMX" run test-long-cmd -d "$longcmd"
   [ "$status" -eq 0 ]
   wait_for_session test-long-cmd
@@ -346,6 +365,7 @@ load test_helper
   local src="$BATS_TEST_TMPDIR/src.bin" dst="$BATS_TEST_TMPDIR/dst.bin"
   head -c 200000 /dev/urandom > "$src"
 
+  create_session test-write-sync
   run timeout 10 "$ZMX" run test-write-sync echo write-ready-marker
   [ "$status" -eq 0 ]
   wait_for_output test-write-sync write-ready-marker
@@ -359,6 +379,7 @@ load test_helper
   local src="$BATS_TEST_TMPDIR/src.bin" dst="$BATS_TEST_TMPDIR/dst.bin"
   head -c 100000 /dev/urandom > "$src"
 
+  create_session test-write-input
   run timeout 10 "$ZMX" run test-write-input echo write-ready-marker
   [ "$status" -eq 0 ]
   wait_for_output test-write-input write-ready-marker
@@ -381,6 +402,7 @@ load test_helper
 @test "write: empty file succeeds without head error" {
   local dst="$BATS_TEST_TMPDIR/empty.bin"
 
+  create_session test-write-empty
   run timeout 10 "$ZMX" run test-write-empty echo write-ready-marker
   [ "$status" -eq 0 ]
   wait_for_output test-write-empty write-ready-marker
@@ -399,6 +421,7 @@ load test_helper
   local src="$BATS_TEST_TMPDIR/src.bin" dst="$BATS_TEST_TMPDIR/dst.bin" i=0
   head -c 400000 /dev/urandom > "$src"
 
+  create_session test-write-large
   run timeout --foreground 10 "$ZMX" run test-write-large echo write-ready-marker
   [ "$status" -eq 0 ]
   wait_for_output test-write-large write-ready-marker

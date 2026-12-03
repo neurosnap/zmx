@@ -13,6 +13,7 @@ load test_helper
 
 @test "kill then immediate run with same name succeeds" {
   for i in 1 2 3; do
+    create_session race-x
     "$ZMX" run race-x -d echo first
     wait_for_session race-x
 
@@ -20,7 +21,7 @@ load test_helper
 
     # Immediately reuse the same session name. Must not land in the
     # dying daemon's listen backlog.
-    run "$ZMX" run race-x -d echo second
+    run create_session race-x
     echo "iteration $i: status=$status output=$output"
     [ "$status" -eq 0 ]
     [[ "$output" == *"session \"race-x\" created"* ]]

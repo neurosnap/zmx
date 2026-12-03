@@ -237,10 +237,6 @@ fn mainImpl(init: std.process.Init) !void {
             }
         }
 
-        var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const cwd_len = std.process.currentPath(io, &cwd_buf) catch 0;
-        const cwd = cwd_buf[0..cwd_len];
-
         var stdin_bytes: ?[]const u8 = null;
         var stdin_buf = std.ArrayList(u8).empty;
         defer stdin_buf.deinit(gpa);
@@ -270,11 +266,10 @@ fn mainImpl(init: std.process.Init) !void {
         const exit_code = zmx.run(gpa, io, session_name, cmd_args_raw.items, .{
             .detached = detached,
             .vt = vt,
-            .cwd = cwd,
-            .shell = shell_env,
             .stdin_bytes = stdin_bytes,
         }) catch |err| switch (err) {
             error.CommandRequired => return printError(io, "run requires a command (or pipe input via stdin)", .{}),
+            error.SessionNotFound => return printError(io, "session \"{s}\" not found, create it with `zmx create {s}`", .{ session_name, session_name }),
             else => return printError(io, "session not ready: {s}", .{@errorName(err)}),
         };
         lib_posix.exit(exit_code);
@@ -476,7 +471,7 @@ fn help(io: std.Io) !void {
         \\Commands:
         \\  create|new [--labels kv] <name> [command...]               Create a session without attaching
         \\  [a]ttach [--labels kv] <name> [command...]                 Attach to session, creating if needed
-        \\  [r]un <name> [-d] [--vt] [command...]                      Send command without attaching
+        \\  [r]un <name> [-d] [--vt] [command...]                      Send command to an existing session
         \\  [s]end <name> <text...>                                    Send raw input to session PTY
         \\  [p]rint <name> <text...>                                   Inject text into session display
         \\  [wr]ite <name> <file_path>                                 Write stdin to file_path through the session
@@ -522,7 +517,8 @@ fn help(io: std.Io) !void {
         \\    zmx history --scrollback 512 <session>
         \\
         \\Run:
-        \\  Commands run inside a PTY using bash
+        \\  Commands run inside an existing session's PTY: see `create`.
+        \\  Commands need a POSIX-like shell (bash, zsh) for exit codes.
         \\  Commands are passed as-is: do not wrap in quotes.
         \\  Commands run sequentially: do not send multiple in parallel.
         \\  If no command-line arguments are specified, zmx reads from stdin.
@@ -532,6 +528,7 @@ fn help(io: std.Io) !void {
         \\  `--vt` preserves terminal escape sequences in the output.
         \\
         \\  Examples:
+        \\    zmx create dev
         \\    zmx run dev ls
         \\    zmx run dev zig build
         \\    zmx run dev grep -r TODO src
@@ -1262,6 +1259,9 @@ fn send(alloc: std.mem.Allocator, io: std.Io, session_name: []const u8, text_par
         else => unreachable,
     };
     res catch |err| {
+        if (err == error.SessionNotFound) {
+            printError(io, "session \"{s}\" not found, create it with `zmx create {s}`", .{ session_name, session_name });
+        }
         if (err == error.SessionUnresponsive) {
             var errbuf: [4096]u8 = undefined;
             var ew = std.Io.File.stderr().writer(io, &errbuf);

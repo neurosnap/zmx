@@ -29,6 +29,7 @@ exe_mod.addImport("zmx", zmx.module("zmx"));
 // your source
 const zmx = @import("zmx");
 
+_ = try zmx.create(gpa, io, "my-session", .{});
 const exit_code = try zmx.run(gpa, io, "my-session", &.{"echo", "hi"}, .{});
 const sessions = try zmx.list(gpa, io);
 defer {
@@ -39,6 +40,6 @@ defer {
 
 ## notes
 
-- `zmx.run` creates the session (and daemon) if it doesn't exist, no need to call `zmx.create` first.
+- `zmx.run` requires the session to exist and returns `error.SessionNotFound` otherwise.
 - `zmx.create` is only available when the package is built with `-Ddaemon=true` (the default).
 - See [`examples/`](https://github.com/neurosnap/zmx/tree/main/examples) for complete working programs.

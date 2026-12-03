@@ -4,6 +4,14 @@ Use spec: https://common-changelog.org/
 
 ## Staged
 
+### Breaking
+
+- `zmx run` no longer creates the session, it fails if the session does not exist
+  - `zmx.RunOptions` drops the `cwd` and `shell` fields
+
+### Fixed
+
+- `zmx send` says the session was not found instead of calling it unresponsive when it does not exist
 - Keep soft-wrapped lines wrapped when replaying a session on attach, so they reflow when the client is resized instead of staying cut at the old width
 
 ### Added
