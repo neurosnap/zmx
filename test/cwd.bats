@@ -17,6 +17,7 @@ osc7_session() {
   # is doubled because this goes through printf, which would otherwise read
   # "%20s" as a width specifier.
   encoded="${path// /%%20}"
+  create_session "$name"
   "$ZMX" run "$name" -d sh -c \
     "printf '\033]7;file://$(hostname)$encoded\007marker-$name\n'; sleep 30"
 }
@@ -36,6 +37,7 @@ osc7_session() {
 }
 
 @test "list: shows a remote cwd's host, so SSH is visible" {
+  create_session test-cwd-remote
   "$ZMX" run test-cwd-remote -d sh -c \
     "printf '\033]7;file://some-remote-box/home/me\007marker-remote\n'; sleep 30"
   wait_for_session test-cwd-remote
@@ -51,6 +53,7 @@ osc7_session() {
   # `zmx run` hands the daemon the client's cwd as a path, so this covers the
   # encode direction rather than the decode one.
   cd "$BATS_TEST_TMPDIR"
+  create_session test-cwd-encode
   "$ZMX" run test-cwd-encode -d sleep 30
   wait_for_session test-cwd-encode
 
@@ -64,6 +67,7 @@ osc7_session() {
   mkdir -p "$dir"
 
   cd "$dir"
+  create_session test-cwd-chdir
   "$ZMX" run test-cwd-chdir -d sh -c 'pwd; sleep 30'
   wait_for_session test-cwd-chdir
   wait_for_output test-cwd-chdir "zmx spaced dir"
@@ -77,6 +81,7 @@ osc7_session() {
 
 @test "unchanged OSC 7 is not logged again after output or queries" {
   local name=test-cwd-unchanged uri=file://localhost/tmp
+  create_session "$name"
   "$ZMX" run "$name" -d sh -c \
     'printf "\033]7;file://localhost/tmp\007cwd-ready\n"; cat'
   wait_for_output "$name" cwd-ready
@@ -93,6 +98,7 @@ osc7_session() {
 
 @test "OSC 7 tracks changed directories and returning to a previous directory" {
   local name=test-cwd-changes uri
+  create_session "$name"
   "$ZMX" run "$name" -d cat
   wait_for_session "$name"
 
