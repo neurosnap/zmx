@@ -36,9 +36,10 @@ pub const Session = struct {
         return self.attached;
     }
 
-    fn reply(context: *anyopaque, _: std.mem.Allocator, bytes: []const u8) void {
+    fn reply(context: *anyopaque, _: std.mem.Allocator, bytes: []const u8) bool {
         const self: *Session = @ptrCast(@alignCast(context));
         self.input.appendSlice(alloc, bytes) catch @panic("test allocation failed");
+        return true;
     }
 
     pub fn restore(self: *Session, buffer: *std.Io.Writer.Allocating) void {

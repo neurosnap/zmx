@@ -28,19 +28,26 @@ pub const Reply = struct {
     replies: Replies,
     claimed: bool = false,
 
+    /// Queue one reply while detached, with at most one attempt per event.
+    /// Return true only when all bytes enter the PTY input queue.
+    /// Return false if attached, already claimed, or unable to queue the bytes.
+    /// Queuing does not confirm that the program received the reply.
+    /// Callers may ignore the result. Tests use it to check rejection and failure cases.
     pub fn send(self: *Reply, bytes: []const u8) bool {
         if (self.claimed) return false;
         self.claimed = true;
         if (self.replies.isAttached(self.replies.context)) return false;
-        self.replies.write(self.replies.context, self.alloc, bytes);
-        return true;
+        return self.replies.write(self.replies.context, self.alloc, bytes);
     }
 };
 
 pub const Replies = struct {
     context: *anyopaque,
     isAttached: *const fn (*anyopaque) bool,
-    write: *const fn (*anyopaque, Allocator, []const u8) void,
+    /// Return whether the whole reply was queued, without confirming delivery.
+    /// A rejected reply must leave the queue unchanged.
+    /// Callers may ignore the result. Tests use it to check rejection and failure cases.
+    write: *const fn (*anyopaque, Allocator, []const u8) bool,
 };
 
 pub const Output = struct {
@@ -178,9 +185,10 @@ test "every handler observes each event and query ownership follows attachment" 
             const self: *@This() = @ptrCast(@alignCast(context));
             return self.attached;
         }
-        fn write(context: *anyopaque, _: Allocator, _: []const u8) void {
+        fn write(context: *anyopaque, _: Allocator, _: []const u8) bool {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.answers += 1;
+            return true;
         }
     };
     var context: Context = .{};

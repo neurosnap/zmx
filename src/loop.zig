@@ -290,7 +290,7 @@ fn daemonLoop(daemon: *Daemon, gpa: std.mem.Allocator, io: std.Io, server_sock_f
         // as a terminal would when its window loses/gains focus.
         const has_terminal_client = daemon.hasTerminalClient();
         if (has_terminal_client != had_terminal_client and term.modes.get(.focus_event)) {
-            daemon.queuePtyInput(gpa, if (has_terminal_client) "\x1b[I" else "\x1b[O");
+            _ = daemon.queuePtyInput(gpa, if (has_terminal_client) "\x1b[I" else "\x1b[O");
         }
         had_terminal_client = has_terminal_client;
 
@@ -943,20 +943,17 @@ pub const Daemon = struct {
 
     const PTY_WRITE_BUF_MAX = 256 * 1024;
 
-    /// Queue bytes for the PTY's stdin. Flushed by daemonLoop on POLLOUT.
-    /// Drops the payload if the buffer is over cap -- same failure mode as
-    /// the old direct-write ptyWrite (drop on EAGAIN), just at a 64x higher
-    /// threshold. Capping avoids OOM when the shell stops reading; dropping
-    /// new (not old) bytes avoids tearing a partially-accepted sequence.
-    fn queuePtyInput(self: *Daemon, gpa: std.mem.Allocator, data: []const u8) void {
-        if (data.len == 0) return;
+    /// Queue the whole payload for the PTY's stdin and return whether it was accepted.
+    /// The daemon writes it on POLLOUT. A full queue drops the whole payload.
+    fn queuePtyInput(self: *Daemon, gpa: std.mem.Allocator, data: []const u8) bool {
+        if (data.len == 0) return true;
         const queue = if (self.pending_write != null) &self.held_pty_input else &self.pty_write_buf;
         if (queue.items.len + data.len > PTY_WRITE_BUF_MAX) {
             std.log.warn(
                 "pty input dropped {d} bytes (buffer full, shell not reading)",
                 .{data.len},
             );
-            return;
+            return false;
         }
 
         // NOTE: for local dev only
@@ -967,7 +964,9 @@ pub const Daemon = struct {
                 "pty input dropped {d} bytes: {s}",
                 .{ data.len, @errorName(err) },
             );
+            return false;
         };
+        return true;
     }
 
     pub fn handleInput(self: *Daemon, gpa: std.mem.Allocator, client: *Client, payload: []const u8) !void {
@@ -976,20 +975,20 @@ pub const Daemon = struct {
 
         // client is leader, send entire payload (ansi escape codes + text)
         if (self.leader_client_fd == client.socket_fd) {
-            self.queuePtyInput(gpa, payload);
+            _ = self.queuePtyInput(gpa, payload);
             return;
         }
 
         // check if leader needs to be updated by detecting any user input
         if (util.isUserInput(payload)) {
             try self.setLeader(gpa, client);
-            self.queuePtyInput(gpa, payload);
+            _ = self.queuePtyInput(gpa, payload);
         }
     }
 
     /// Queue input from `zmx send` without changing interactive client leadership.
     pub fn handleSend(self: *Daemon, gpa: std.mem.Allocator, payload: []const u8) void {
-        self.queuePtyInput(gpa, payload);
+        _ = self.queuePtyInput(gpa, payload);
     }
 
     pub fn handleSwitch(self: *Daemon, gpa: std.mem.Allocator, session_name: []const u8) !void {
@@ -1032,9 +1031,9 @@ pub const Daemon = struct {
                 return daemon.hasTerminalClient();
             }
 
-            fn write(context: *anyopaque, alloc: std.mem.Allocator, bytes: []const u8) void {
+            fn write(context: *anyopaque, alloc: std.mem.Allocator, bytes: []const u8) bool {
                 const daemon: *Daemon = @ptrCast(@alignCast(context));
-                daemon.queuePtyInput(alloc, bytes);
+                return daemon.queuePtyInput(alloc, bytes);
             }
         };
         return .{ .context = self, .isAttached = Callbacks.isAttached, .write = Callbacks.write };
@@ -1299,11 +1298,11 @@ pub const Daemon = struct {
         const uses_heredoc = std.mem.indexOf(u8, cmd, "<<") != null;
 
         if (cmd.len > 0 and cmd[cmd.len - 1] == '\r') {
-            self.queuePtyInput(gpa, cmd[0 .. cmd.len - 1]);
+            _ = self.queuePtyInput(gpa, cmd[0 .. cmd.len - 1]);
         } else {
-            self.queuePtyInput(gpa, cmd);
+            _ = self.queuePtyInput(gpa, cmd);
         }
-        self.queuePtyInput(gpa, if (uses_heredoc) heredoc_marker else single_line_marker);
+        _ = self.queuePtyInput(gpa, if (uses_heredoc) heredoc_marker else single_line_marker);
 
         try ipc.appendMessage(gpa, &client.write_buf, .Ack, "");
         client.has_pending_output = true;
@@ -1751,13 +1750,36 @@ test "capability replies preserve the daemon PTY queue whole message limit" {
     };
 
     try daemon.pty_write_buf.appendNTimes(alloc, 'x', Daemon.PTY_WRITE_BUF_MAX - 1);
-    try std.testing.expect(reply.send("complete-reply"));
+    try std.testing.expect(!reply.send("complete-reply"));
     try std.testing.expectEqual(@as(usize, Daemon.PTY_WRITE_BUF_MAX - 1), daemon.pty_write_buf.items.len);
     try std.testing.expect(std.mem.allEqual(u8, daemon.pty_write_buf.items, 'x'));
     daemon.pty_write_buf.clearRetainingCapacity();
     reply.claimed = false;
     try std.testing.expect(reply.send("complete-reply"));
     try std.testing.expectEqualStrings("complete-reply", daemon.pty_write_buf.items);
+}
+
+test "failed capability replies claim the event without queuing bytes" {
+    const alloc = std.testing.allocator;
+    var daemon = testDaemon();
+    defer daemon.pty_write_buf.deinit(alloc);
+    var failing = std.testing.FailingAllocator.init(alloc, .{ .fail_index = 0 });
+    var reply: capabilities.Reply = .{
+        .alloc = failing.allocator(),
+        .replies = daemon.capabilityReplies(),
+    };
+
+    try std.testing.expect(!reply.send("answer"));
+    try std.testing.expect(failing.has_induced_failure);
+    try std.testing.expectEqual(@as(usize, 0), daemon.pty_write_buf.items.len);
+
+    reply.alloc = alloc;
+    try std.testing.expect(!reply.send("answer"));
+    try std.testing.expectEqual(@as(usize, 0), daemon.pty_write_buf.items.len);
+
+    reply.claimed = false;
+    try std.testing.expect(reply.send("answer"));
+    try std.testing.expectEqualStrings("answer", daemon.pty_write_buf.items);
 }
 
 test "handleInit queues the saved screen before capability restoration and unfinished output" {
