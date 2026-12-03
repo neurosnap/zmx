@@ -25,14 +25,14 @@ pub const Event = union(enum) {
 /// Only one handler may reply, and only while detached.
 pub const Reply = struct {
     alloc: Allocator,
-    context: *anyopaque,
-    write: *const fn (*anyopaque, Allocator, []const u8) void,
-    claimed: bool,
+    replies: Replies,
+    claimed: bool = false,
 
     pub fn send(self: *Reply, bytes: []const u8) bool {
         if (self.claimed) return false;
         self.claimed = true;
-        self.write(self.context, self.alloc, bytes);
+        if (self.replies.isAttached(self.replies.context)) return false;
+        self.replies.write(self.replies.context, self.alloc, bytes);
         return true;
     }
 };
@@ -65,12 +65,7 @@ pub const Session = struct {
 };
 
 fn observe(states: anytype, alloc: Allocator, event: Event, replies: Replies) void {
-    var reply: Reply = .{
-        .alloc = alloc,
-        .context = replies.context,
-        .write = replies.write,
-        .claimed = replies.isAttached(replies.context),
-    };
+    var reply: Reply = .{ .alloc = alloc, .replies = replies };
     inline for (@typeInfo(@TypeOf(states.*)).@"struct".field_names) |name| {
         @field(states, name).observe(alloc, event, &reply);
     }
@@ -102,6 +97,10 @@ const Handler = struct {
     terminal: ghostty.TerminalStream.Handler,
     session: *Session,
     replies: Replies,
+
+    pub fn vtPrintAscii(self: *Handler, bytes: []const u8) void {
+        self.terminal.vtPrintAscii(bytes);
+    }
 
     pub fn vt(self: *Handler, comptime tag: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(tag)) void {
         observe(&self.session.states, self.session.alloc, .{ .action = @unionInit(ghostty.StreamAction, @tagName(tag), value) }, self.replies);

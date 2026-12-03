@@ -1745,12 +1745,9 @@ test "capability replies preserve the daemon PTY queue whole message limit" {
     var daemon = testDaemon();
     defer daemon.pty_write_buf.deinit(alloc);
 
-    const replies = daemon.capabilityReplies();
     var reply: capabilities.Reply = .{
         .alloc = alloc,
-        .context = replies.context,
-        .write = replies.write,
-        .claimed = false,
+        .replies = daemon.capabilityReplies(),
     };
 
     try daemon.pty_write_buf.appendNTimes(alloc, 'x', Daemon.PTY_WRITE_BUF_MAX - 1);

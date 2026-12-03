@@ -10,6 +10,7 @@ pub const Session = struct {
     host: capabilities.Session = undefined,
     stream: capabilities.Stream = undefined,
     attached: bool = false,
+    attachment_checks: usize = 0,
     input: std.ArrayList(u8) = .empty,
 
     pub fn init(self: *Session) !void {
@@ -31,6 +32,7 @@ pub const Session = struct {
 
     fn isAttached(context: *anyopaque) bool {
         const self: *Session = @ptrCast(@alignCast(context));
+        self.attachment_checks += 1;
         return self.attached;
     }
 

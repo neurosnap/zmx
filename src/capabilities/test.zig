@@ -21,6 +21,7 @@ test "capability dispatch preserves Ghostty's screen and directory updates" {
     defer alloc.free(expected);
     try std.testing.expectEqualStrings(expected, actual);
     try std.testing.expectEqualStrings(expected_term.getPwd().?, session.term.getPwd().?);
+    try std.testing.expectEqual(@as(usize, 0), session.attachment_checks);
     try std.testing.expectEqualStrings("", session.input.items);
 }
 
