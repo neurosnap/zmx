@@ -98,8 +98,8 @@ test "invalid reports and terminal reset preserve the last usable directory meta
     try session.init();
     defer session.deinit();
 
-    session.stream.nextSlice("\x1b]7;file://localhost/tmp/known\x07");
-    session.stream.nextSlice("\x1b]7;http://localhost/not-a-directory\x07\x1bc");
+    session.stream.nextSlice("\x1b]7;file://localhost/tmp/known\x07" ++
+        "\x1b]7;http://localhost/not-a-directory\x07\x1bc");
     try std.testing.expectEqualStrings("file://localhost/tmp/known", session.metadata.directory_uri);
     try std.testing.expectEqualStrings("/tmp/known", session.metadata.local_directory);
     try std.testing.expect(session.term.getPwd() == null);
