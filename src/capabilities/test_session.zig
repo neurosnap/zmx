@@ -58,11 +58,3 @@ pub const Session = struct {
         return alloc.dupe(u8, buffer.writer.buffered());
     }
 };
-
-pub fn repeat(comptime bytes: []const u8, comptime count: usize) [bytes.len * count]u8 {
-    var result: [bytes.len * count]u8 = undefined;
-    for (0..count) |index| {
-        @memcpy(result[index * bytes.len ..][0..bytes.len], bytes);
-    }
-    return result;
-}
