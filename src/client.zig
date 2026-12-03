@@ -648,6 +648,7 @@ pub fn tail(alloc: Allocator, io: Io, names: []const []const u8, writer: ?*Io.Wr
 }
 
 /// Send raw input bytes to a session's PTY (fire-and-forget, like `zmx send`).
+/// Returns error.SessionNotFound if the session does not exist.
 pub fn send(alloc: Allocator, io: Io, name: []const u8, bytes: []const u8) !void {
     signal.ignoreSigpipe();
     const sesh = try socket.getSeshName(alloc, name);
@@ -662,8 +663,13 @@ pub fn send(alloc: Allocator, io: Io, name: []const u8, bytes: []const u8) !void
     var dir = try std.Io.Dir.openDirAbsolute(io, cfg.socket_dir, .{});
     defer dir.close(io);
 
+    if (!try socket.sessionExists(io, dir, sesh)) return error.SessionNotFound;
+
     const probe_result = ipc.probeSession(alloc, socket_path) catch |err| {
-        if (err == error.ConnectionRefused) socket.cleanupStaleSocket(io, dir, sesh);
+        if (err == error.ConnectionRefused) {
+            socket.cleanupStaleSocket(io, dir, sesh);
+            return error.SessionNotFound;
+        }
         return error.SessionUnresponsive;
     };
     defer probe_result.deinit();

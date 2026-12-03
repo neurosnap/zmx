@@ -1262,6 +1262,9 @@ fn send(alloc: std.mem.Allocator, io: std.Io, session_name: []const u8, text_par
         else => unreachable,
     };
     res catch |err| {
+        if (err == error.SessionNotFound) {
+            printError(io, "session \"{s}\" not found, create it with `zmx create {s}`", .{ session_name, session_name });
+        }
         if (err == error.SessionUnresponsive) {
             var errbuf: [4096]u8 = undefined;
             var ew = std.Io.File.stderr().writer(io, &errbuf);
