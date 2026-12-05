@@ -54,6 +54,20 @@ fn mainImpl(init: std.process.Init) !void {
     defer args.deinit();
     _ = args.next(); // skip program name
 
+    const cmd = args.next() orelse "list";
+    if (std.mem.eql(u8, cmd, "completions") or std.mem.eql(u8, cmd, "c")) {
+        const arg = args.next() orelse {
+            return printError(io, "completions requires a shell argument (bash, zsh, fish, nu, yash)", .{});
+        };
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
+            return help(io);
+        }
+        const shell = completions.Shell.fromString(arg) orelse {
+            return printError(io, "unknown shell \"{s}\" (valid: bash, zsh, fish, nu, yash)", .{arg});
+        };
+        return printCompletions(io, shell);
+    }
+
     var cfg = try Cfg.init(gpa, io);
     defer cfg.deinit(gpa);
 
@@ -64,10 +78,6 @@ fn mainImpl(init: std.process.Init) !void {
     defer log.log_system.deinit();
 
     const shell_env = init.environ_map.get("SHELL") orelse "/bin/sh";
-
-    const cmd = args.next() orelse {
-        return list(gpa, io, &cfg, false);
-    };
 
     const create_only = std.mem.eql(u8, cmd, "create") or std.mem.eql(u8, cmd, "new");
     if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "v") or std.mem.eql(u8, cmd, "-v") or std.mem.eql(u8, cmd, "--version")) {
@@ -118,17 +128,6 @@ fn mainImpl(init: std.process.Init) !void {
         const sesh = try socket.resolveSessionOrEnv(gpa, io, sesh_name);
         defer gpa.free(sesh);
         return labelClear(gpa, io, &cfg, sesh);
-    } else if (std.mem.eql(u8, cmd, "completions") or std.mem.eql(u8, cmd, "c")) {
-        const arg = args.next() orelse {
-            return printError(io, "completions requires a shell argument (bash, zsh, fish, nu, yash)", .{});
-        };
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            return help(io);
-        }
-        const shell = completions.Shell.fromString(arg) orelse {
-            return printError(io, "unknown shell \"{s}\" (valid: bash, zsh, fish, nu, yash)", .{arg});
-        };
-        return printCompletions(io, shell);
     } else if (std.mem.eql(u8, cmd, "detach") or std.mem.eql(u8, cmd, "d")) {
         return detachAll(gpa, io, &cfg);
     } else if (std.mem.eql(u8, cmd, "history") or std.mem.eql(u8, cmd, "hi")) {
