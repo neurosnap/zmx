@@ -129,6 +129,49 @@ fn writeCursorStyle(writer: *std.Io.Writer, term: *ghostty_vt.Terminal) !void {
     try writer.print("\x1b[{d} q", .{style});
 }
 
+fn writePrimaryBeforeAlternate(writer: *std.Io.Writer, term: *ghostty_vt.Terminal) !void {
+    const primary = term.screens.get(.primary).?;
+    var fmt = ghostty_vt.formatter.ScreenFormatter.init(primary, .{ .emit = .vt, .unwrap = true, .trim = false });
+    fmt.extra.cursor = true;
+    fmt.extra.kitty_keyboard = true;
+    try fmt.format(writer);
+
+    if (primary.saved_cursor) |saved| {
+        var screen = primary.*;
+        screen.cursor.x = @min(saved.x, term.cols - 1);
+        screen.cursor.y = @min(saved.y, term.rows - 1);
+        var pin = screen.pages.pin(.{ .active = .{ .x = screen.cursor.x, .y = screen.cursor.y } }).?;
+        screen.cursor.page_pin = &pin;
+        screen.cursor.page_cell = pin.rowAndCell().cell;
+        screen.cursor.pending_wrap = saved.pending_wrap;
+        screen.cursor.style = saved.style;
+        screen.cursor.protected = saved.protected;
+        screen.charset = saved.charset;
+        fmt.screen = &screen;
+        fmt.content = .none;
+        fmt.extra = .all;
+        fmt.extra.hyperlink = false;
+        fmt.extra.kitty_keyboard = false;
+        if (saved.origin) try writer.writeAll("\x1b[?6h");
+        try fmt.format(writer);
+        try writer.writeAll("\x1b7");
+    }
+
+    inline for (.{ .alt_screen_save_cursor_clear_enter, .alt_screen, .alt_screen_legacy }, .{ "1049", "1047", "47" }) |mode, code| {
+        if (term.modes.get(mode)) {
+            try writer.writeAll("\x1b[?" ++ code ++ "h");
+            term.modes.setDefault(mode, true);
+        }
+    }
+    if (primary.saved_cursor) |saved| {
+        if (saved.protected) try writer.writeAll("\x1b[0\"q");
+        if (!std.meta.eql(saved.charset, .{})) {
+            try writer.writeAll("\x0f\x1b(B\x1b)B\x1b*B\x1b+B\x1b}");
+        }
+    }
+    try writer.writeAll("\x1b[?6l\x1b[H\x1b[0m\x1b[2J");
+}
+
 pub fn serializeTerminalState(alloc: std.mem.Allocator, term: *ghostty_vt.Terminal) ?[]const u8 {
     var builder: std.Io.Writer.Allocating = .init(alloc);
     defer builder.deinit();
@@ -138,14 +181,19 @@ pub fn serializeTerminalState(alloc: std.mem.Allocator, term: *ghostty_vt.Termin
     // newly attached client can leave that client deferring renders until its
     // local timeout fires, so temporarily exclude it from restored state and
     // restore the original mode before returning.
-    const had_synchronized_output = term.modes.get(.synchronized_output);
-    if (had_synchronized_output) {
-        term.modes.set(.synchronized_output, false);
-    }
-    defer if (had_synchronized_output) term.modes.set(.synchronized_output, true);
+    const modes = term.modes;
+    defer term.modes = modes;
+    term.modes.set(.synchronized_output, false);
 
     // If state contains color override, restore it.
     writeColorOverrides(&builder.writer, term);
+
+    if (term.screens.active_key == .alternate) {
+        writePrimaryBeforeAlternate(&builder.writer, term) catch |err| {
+            std.log.warn("failed to restore primary screen err={s}", .{@errorName(err)});
+            return null;
+        };
+    }
 
     const pages = &term.screens.active.pages;
     const screen_top = pages.getTopLeft(.screen);
@@ -736,6 +784,33 @@ test "serializeTerminalState nested roundtrip preserves content" {
     try expectCursorAt(&client, inner_cursor_y, inner_cursor_x);
     try expectMarkerAtRow(alloc, &client, "INNER_A", 2);
     try expectMarkerAtRow(alloc, &client, "INNER_B", 11);
+}
+
+test "reattaching on the alternate screen preserves shell scrollback and cursor" {
+    const alloc = testing.allocator;
+    inline for (.{ "47", "1047", "1049" }) |mode| {
+        var term = try testCreateTerminal(alloc, testing.io, 20, 3, "one\r\ntwo\r\nthree\r\nfour\r\nshell$ " ++
+            "\x1b[2;4H\x1b(0\x1b7\x1b[3;8H" ++
+            "\x1b[?" ++ mode ++ "h\x1b(B\x1b[Hpage one\x1b[3;2H(end)");
+        defer term.deinit(alloc);
+        var client = try serializeRoundtrip(alloc, testing.io, &term);
+        defer client.deinit(alloc);
+
+        try expectScreensMatch(alloc, &term, &client);
+        try expectCursorAt(&client, term.screens.active.cursor.y, term.screens.active.cursor.x);
+
+        for ([_]*ghostty_vt.Terminal{ &term, &client }) |t| {
+            var stream = t.vtStream();
+            defer stream.deinit();
+            stream.nextSlice("\x1b[?" ++ mode ++ "l!\x1b8q");
+        }
+        const expected = try term.screens.active.dumpStringAlloc(alloc, .{ .screen = .{ .x = 0, .y = 0 } });
+        defer alloc.free(expected);
+        const actual = try client.screens.active.dumpStringAlloc(alloc, .{ .screen = .{ .x = 0, .y = 0 } });
+        defer alloc.free(actual);
+        try testing.expectEqualStrings(expected, actual);
+        try expectCursorAt(&client, term.screens.active.cursor.y, term.screens.active.cursor.x);
+    }
 }
 
 test "serializeTerminalState alternate screen not leaked" {
