@@ -146,6 +146,14 @@ load test_helper
   [[ "$output" == *"completion/zmx"* ]]
 }
 
+@test "completions work without a usable runtime directory" {
+  for cmd in completions c; do
+    run env ZMX_DIR=/dev/null/zmx "$ZMX" "$cmd" zsh
+    [ "$status" -eq 0 ]
+    [[ "${lines[0]}" == "#compdef zmx" ]]
+  done
+}
+
 @test "completions --help exits zero" {
   run "$ZMX" completions --help
   [ "$status" -eq 0 ]
