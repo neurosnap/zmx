@@ -40,6 +40,7 @@ switch_client() {
 }
 
 @test "switch: existing target keeps its own labels" {
+  create_session test-sw-keep
   "$ZMX" run test-sw-keep -d sleep 30
   wait_for_session test-sw-keep
 
