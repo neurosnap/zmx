@@ -572,7 +572,7 @@ fn help(io: std.Io) !void {
         \\Write:
         \\  Writes stdin to file_path inside the session. Works over SSH.
         \\  file_path can be absolute or relative to the session shell's cwd.
-        \\  Requires sh, stty, head and base64 in the remote environment.
+        \\  Requires sh, stty, head -c and base64 -d in the remote environment.
         \\  File path must not contain single quotes.
         \\
         \\  Examples:

@@ -378,6 +378,34 @@ load test_helper
   [ "$status" -ne 0 ]
 }
 
+@test "write: unsupported head leaves the destination intact" {
+  local dst="$BATS_TEST_TMPDIR/dst"
+  printf 'original' > "$dst"
+  printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/head"
+  chmod +x "$BATS_TEST_TMPDIR/head"
+  printf 'export PATH="%s:$PATH"\n' "$BATS_TEST_TMPDIR" | timeout 10 "$ZMX" run test-write-head
+
+  run timeout 10 "$ZMX" write test-write-head "$dst" <<< replacement
+  [ "$status" -eq 1 ]
+  [[ "$output" == *WriteFailed* ]]
+  [ "$(cat "$dst")" = original ]
+}
+
+@test "write: a reader error after READY fails the transfer" {
+  cat > "$BATS_TEST_TMPDIR/head" <<'SH'
+#!/bin/sh
+[ "$2" = 1 ] && exit 0
+dd bs=1 count="$2" of=/dev/null 2>/dev/null
+exit 1
+SH
+  chmod +x "$BATS_TEST_TMPDIR/head"
+  printf 'export PATH="%s:$PATH"\n' "$BATS_TEST_TMPDIR" | timeout 10 "$ZMX" run test-write-read-error
+
+  run timeout 10 "$ZMX" write test-write-read-error "$BATS_TEST_TMPDIR/dst" <<< contents
+  [ "$status" -eq 1 ]
+  [[ "$output" == *WriteFailed* ]]
+}
+
 @test "write: empty file succeeds without head error" {
   local dst="$BATS_TEST_TMPDIR/empty.bin"
 
