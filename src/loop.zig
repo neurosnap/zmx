@@ -1375,8 +1375,11 @@ pub const Daemon = struct {
         } else {
             try self.pty_write_buf.print(
                 gpa,
-                "sh -c 's=$(stty -g);if (: >\"$0\");then stty -icanon -echo;echo ZMX_WR\"\"ITE_READY;" ++
-                    "head -c {d}|base64 -d >\"$0\";r=$?;stty \"$s\";else r=1;fi;echo ZMX_WR\"\"ITE_DONE:$r' '{s}'\r",
+                "sh -c 'copy() {{ {{ head -c {d} && echo ok >&3; }} | base64 -d >&4; }}; " ++
+                    "receive() {{ stty -icanon -echo || return 1; echo ZMX_WR\"\"ITE_READY; " ++
+                    "ok=$(copy 3>&1) && [ \"$ok\" = ok ]; r=$?; stty \"$s\"; return \"$r\"; }}; " ++
+                    "if s=$(stty -g) && head -c 1 </dev/null && base64 -d </dev/null && receive 4>\"$0\"; " ++
+                    "then r=0; else r=1; fi; echo ZMX_WR\"\"ITE_DONE:$r' '{s}'\r",
                 .{ encoded.len, file_path },
             );
         }
