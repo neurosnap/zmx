@@ -1,9 +1,8 @@
 #!/usr/bin/env bats
 # Tests for stdin piped to `zmx run` sessions.
 #
-# Verifies that `zmx run` sessions always use bash (not the user's $SHELL),
-# so piping commands via stdin works without quoting issues regardless of
-# the user's default shell.
+# Sessions are created with bash (see create_session), so piping commands via
+# stdin works without quoting issues regardless of the user's default shell.
 
 load test_helper
 
@@ -12,6 +11,7 @@ load test_helper
 # ============================================================================
 
 @test "run: stdin pipe executes command" {
+  create_session test-stdin-basic
   run bash -c 'printf "echo stdin-marker-abc123\n" | timeout --foreground 10 "$0" run test-stdin-basic' "$ZMX"
   [ "$status" -eq 0 ]
 
@@ -21,6 +21,7 @@ load test_helper
 }
 
 @test "run: stdin with special characters passes through unmangled" {
+  create_session test-stdin-special
   run bash -c 'printf "echo '\''hello \$USER \$(whoami) \\\"double\\\" ; # comment'\''\n" | timeout --foreground 10 "$0" run test-stdin-special' "$ZMX"
   [ "$status" -eq 0 ]
 
@@ -33,6 +34,7 @@ load test_helper
 @test "run: multiline stdin script executes all lines" {
   local script
   script=$(printf 'echo line-one-aaa\necho line-two-bbb\necho line-three-ccc\n')
+  create_session test-stdin-multi
   run bash -c 'printf "%s" "$1" | timeout --foreground 10 "$0" run test-stdin-multi' "$ZMX" "$script"
   [ "$status" -eq 0 ]
 
@@ -48,6 +50,7 @@ load test_helper
   # the task marker is sent on its own line.
   local script
   script=$(printf "cat <<'EOF'\nThis has \"double\" and 'single' quotes\nand \$variables that should not expand\nEOF\n")
+  create_session test-stdin-heredoc
   run bash -c 'printf "%s" "$1" | timeout --foreground 10 "$0" run test-stdin-heredoc' "$ZMX" "$script"
   [ "$status" -eq 0 ]
 
@@ -57,6 +60,7 @@ load test_helper
 }
 
 @test "run: args-only still works" {
+  create_session test-args-only
   run timeout --foreground 10 env SHELL="$BASH" "$ZMX" run test-args-only echo args-only-marker-999
   [ "$status" -eq 0 ]
 

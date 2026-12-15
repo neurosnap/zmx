@@ -29,6 +29,7 @@ da1_probe() {
 count() { "$ZMX" history "$1" | grep -o "$2" | wc -l | tr -d ' '; }
 
 @test "daemon answers DA1 while detached, also after a client has detached" {
+  create_session test-da
   "$ZMX" run test-da -d bash -c "$(da1_probe 5)"
   wait_for_output test-da "DA1_ANSWERED"
 
@@ -43,6 +44,7 @@ count() { "$ZMX" history "$1" | grep -o "$2" | wc -l | tr -d ' '; }
   # The session's own command probes after a delay; a client is attached by
   # then, so the daemon must stay quiet and (with no real terminal behind the
   # fake client) the probe times out.
+  create_session test-da2
   "$ZMX" run test-da2 -d bash -c "sleep 1; $(da1_probe 1); sleep 30"
   wait_for_session test-da2
   fake_attach test-da2 24 80 5 &
@@ -53,6 +55,7 @@ count() { "$ZMX" history "$1" | grep -o "$2" | wc -l | tr -d ' '; }
 @test "re-attach at the same size delivers SIGWINCH to foreground process" {
   # The trap prints a word assembled at runtime so it can't be confused with
   # the echoed command line in history.
+  create_session test-winch
   "$ZMX" run test-winch -d bash -c 'trap "printf \"GOT_%s\n\" WINCH" WINCH; echo READY; while :; do sleep 0.1; done'
   wait_for_output test-winch "READY"
 

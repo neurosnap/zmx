@@ -7,7 +7,9 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
 
-    // Run `echo "hello from libzmx"` in a task-mode session.
+    _ = try zmx.create(gpa, io, "example-run", .{});
+
+    // Run `echo "hello from libzmx"` in the session.
     // With detached = false, output is streamed to stdout while it runs.
     const exit_code = try zmx.run(
         gpa,

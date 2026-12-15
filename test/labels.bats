@@ -8,6 +8,7 @@ load test_helper
 # ============================================================================
 
 @test "set/get: round-trips labels" {
+  create_session test-labels
   "$ZMX" run test-labels -d sleep 30
   wait_for_session test-labels
 
@@ -21,6 +22,7 @@ load test_helper
 }
 
 @test "set: updates existing label" {
+  create_session test-update
   "$ZMX" run test-update -d sleep 30
   wait_for_session test-update
 
@@ -36,6 +38,7 @@ load test_helper
 }
 
 @test "set: rejects reserved key 'name'" {
+  create_session test-reserved
   "$ZMX" run test-reserved -d sleep 30
   wait_for_session test-reserved
 
@@ -45,6 +48,7 @@ load test_helper
 }
 
 @test "set: rejects reserved key 'start_dir'" {
+  create_session test-reserved2
   "$ZMX" run test-reserved2 -d sleep 30
   wait_for_session test-reserved2
 
@@ -54,6 +58,7 @@ load test_helper
 }
 
 @test "set: rejects reserved key 'cmd'" {
+  create_session test-reserved3
   "$ZMX" run test-reserved3 -d sleep 30
   wait_for_session test-reserved3
 
@@ -63,6 +68,7 @@ load test_helper
 }
 
 @test "set with empty value removes label" {
+  create_session test-unset
   "$ZMX" run test-unset -d sleep 30
   wait_for_session test-unset
 
@@ -76,6 +82,7 @@ load test_helper
 }
 
 @test "clear: removes all labels" {
+  create_session test-clear
   "$ZMX" run test-clear -d sleep 30
   wait_for_session test-clear
 
@@ -88,6 +95,7 @@ load test_helper
 }
 
 @test "clear: cl alias works" {
+  create_session test-clear-alias
   "$ZMX" run test-clear-alias -d sleep 30
   wait_for_session test-clear-alias
 
@@ -101,6 +109,7 @@ load test_helper
 }
 
 @test "set: missing key-value pairs exits non-zero" {
+  create_session test-nokv
   "$ZMX" run test-nokv -d sleep 30
   wait_for_session test-nokv
 
@@ -110,6 +119,7 @@ load test_helper
 }
 
 @test "get: missing key in existing session exits non-zero" {
+  create_session test-getkey
   "$ZMX" run test-getkey -d sleep 30
   wait_for_session test-getkey
 

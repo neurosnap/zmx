@@ -39,6 +39,7 @@ exe_mod.addImport("zmx", zmx.module("zmx"));
 ```zig
 // your source
 const zmx = @import("zmx");
+_ = try zmx.create(gpa, io, "my-session", .{});
 const exit_code = try zmx.run(gpa, io, "my-session", &.{"echo", "hi"}, .{});
 ```
 

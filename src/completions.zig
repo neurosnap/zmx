@@ -83,7 +83,7 @@ const zsh_completions =
     \\      commands=(
     \\        'create:Create a session without attaching'
     \\        'attach:Attach to session, creating if needed'
-    \\        'run:Send command without attaching'
+    \\        'run:Send command to an existing session'
     \\        'send:Send raw input to session PTY'
     \\        'print:Inject text into session display'
     \\        'write:Write stdin to file_path through the session'
@@ -150,7 +150,7 @@ const fish_completions =
     \\# zmx subcommands
     \\complete -c zmx -n "__fish_is_nth_token 1" -a create -d 'Create a session without attaching'
     \\complete -c zmx -n "__fish_is_nth_token 1" -a attach -d 'Attach to session, creating if needed'
-    \\complete -c zmx -n "__fish_is_nth_token 1" -a run -d 'Send command without attaching'
+    \\complete -c zmx -n "__fish_is_nth_token 1" -a run -d 'Send command to an existing session'
     \\complete -c zmx -n "__fish_is_nth_token 1" -a send -d 'Send raw input to session PTY'
     \\complete -c zmx -n "__fish_is_nth_token 1" -a print -d 'Inject text into session display'
     \\complete -c zmx -n "__fish_is_nth_token 1" -a write -d 'Write stdin to file_path through the session'
@@ -341,7 +341,7 @@ const yash_completions =
     \\function completion/zmx::completecmd {
     \\    complete -P "$PREFIX" -D "Create a session without attaching" create new
     \\    complete -P "$PREFIX" -D "Attach to session, creating if needed" attach a
-    \\    complete -P "$PREFIX" -D "Send command without attaching" run r
+    \\    complete -P "$PREFIX" -D "Send command to an existing session" run r
     \\    complete -P "$PREFIX" -D "Send raw input to session PTY" send s
     \\    complete -P "$PREFIX" -D "Inject text into session display" print p
     \\    complete -P "$PREFIX" -D "Write stdin to file_path through the session" write wr

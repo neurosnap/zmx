@@ -37,6 +37,11 @@ teardown() {
   fi
 }
 
+# Helper: create a bash session for `zmx run` to send commands to.
+create_session() {
+  SHELL="$BASH" "$ZMX" create "$@"
+}
+
 # Helper: wait for a session to appear in list (up to N seconds)
 wait_for_session() {
   local name="$1" timeout="${2:-5}" i=0

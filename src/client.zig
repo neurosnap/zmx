@@ -40,8 +40,6 @@ pub const AttachOptions = struct {
 pub const RunOptions = struct {
     detached: bool = false,
     vt: bool = false,
-    cwd: ?[]const u8 = null,
-    shell: ?[]const u8 = null,
     stdin_bytes: ?[]const u8 = null,
     output_writer: ?*Io.Writer = null,
 };
@@ -443,8 +441,9 @@ fn tailInternal(
     }
 }
 
-/// Run a command inside a session in task mode (creating if needed).
+/// Run a command inside a session in task mode.
 /// Returns the command's exit code (or 0 immediately if `opts.detached` is true).
+/// Returns error.SessionNotFound if the session does not exist.
 pub fn run(
     alloc: Allocator,
     io: Io,
@@ -461,15 +460,6 @@ pub fn run(
 
     const socket_path = try socket.getSocketPath(alloc, cfg.socket_dir, sesh);
     defer alloc.free(socket_path);
-
-    if (has_daemon) {
-        var daemon = Daemon.init(io, &cfg, sesh, socket_path);
-        daemon.is_task_mode = true;
-        if (opts.cwd) |cwd| daemon.setCwd(cwd);
-        if (opts.shell) |sh| daemon.shell = sh;
-        const is_daemon_proc = try daemon.ensureSession(io);
-        if (is_daemon_proc) std.process.exit(0);
-    }
 
     var cmd_to_send: ?[]const u8 = null;
     var allocated_cmd: ?[]u8 = null;
@@ -509,7 +499,18 @@ pub fn run(
 
     if (cmd_to_send == null) return error.CommandRequired;
 
-    const client_sock = try socket.sessionConnect(socket_path);
+    var dir = try std.Io.Dir.openDirAbsolute(io, cfg.socket_dir, .{});
+    defer dir.close(io);
+
+    if (!try socket.sessionExists(io, dir, sesh)) return error.SessionNotFound;
+
+    const client_sock = socket.sessionConnect(socket_path) catch |err| {
+        if (err == error.ConnectionRefused) {
+            socket.cleanupStaleSocket(io, dir, sesh);
+            return error.SessionNotFound;
+        }
+        return err;
+    };
     defer lib_posix.close(client_sock);
 
     const term_size = ipc.getTerminalSize(lib_posix.STDOUT_FILENO);
@@ -648,6 +649,7 @@ pub fn tail(alloc: Allocator, io: Io, names: []const []const u8, writer: ?*Io.Wr
 }
 
 /// Send raw input bytes to a session's PTY (fire-and-forget, like `zmx send`).
+/// Returns error.SessionNotFound if the session does not exist.
 pub fn send(alloc: Allocator, io: Io, name: []const u8, bytes: []const u8) !void {
     signal.ignoreSigpipe();
     const sesh = try socket.getSeshName(alloc, name);
@@ -662,8 +664,13 @@ pub fn send(alloc: Allocator, io: Io, name: []const u8, bytes: []const u8) !void
     var dir = try std.Io.Dir.openDirAbsolute(io, cfg.socket_dir, .{});
     defer dir.close(io);
 
+    if (!try socket.sessionExists(io, dir, sesh)) return error.SessionNotFound;
+
     const probe_result = ipc.probeSession(alloc, socket_path) catch |err| {
-        if (err == error.ConnectionRefused) socket.cleanupStaleSocket(io, dir, sesh);
+        if (err == error.ConnectionRefused) {
+            socket.cleanupStaleSocket(io, dir, sesh);
+            return error.SessionNotFound;
+        }
         return error.SessionUnresponsive;
     };
     defer probe_result.deinit();
