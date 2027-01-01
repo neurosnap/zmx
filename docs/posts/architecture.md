@@ -51,6 +51,7 @@ zmx supports the following [OSC codes](https://ghostty.org/docs/vt/reference):
 - [OSC 7](https://ghostty.org/docs/vt/osc/7): tracks the working directory for `zmx list` and replays it on attach and in `zmx history --vt`.
 - [OSC 10, 11, 12](https://ghostty.org/docs/vt/osc/1x): restore the session’s foreground, background, and cursor colors on attach.
 - [OSC 110, 111, 112](https://ghostty.org/docs/vt/osc/11x): reset colors from OSC 10, 11, and 12 when on session detach/switch.
+- [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status): restores each task's latest status report on attach and answers support queries while detached.
 
 ## prior art
 

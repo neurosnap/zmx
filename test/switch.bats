@@ -74,3 +74,34 @@ switch_client() {
 
   kill %1 2>/dev/null || true
 }
+
+@test "switch: reported local directories are inherited but remote paths stay remote" {
+  local launch="$BATS_TEST_TMPDIR/launch directory"
+  local reported="$BATS_TEST_TMPDIR/reported directory"
+  mkdir -p "$launch" "$reported"
+  printf 'SWITCH_LAUNCH\n' > "$launch/.cwd-proof"
+  printf 'SWITCH_REPORTED\n' > "$reported/.cwd-proof"
+  cd "$launch"
+
+  local host source target uri expected attach_pid
+  for host in localhost some-remote-box; do
+    source="cwd-src-${host:0:1}"
+    target="cwd-new-${host:0:1}"
+    pty_attach 10 "$source" sleep 30 3>&- &
+    attach_pid=$!
+    wait_for_clients "$source" 1
+
+    uri="file://$host${reported// /%20}"
+    printf '\033]7;%s\007' "$uri" | "$ZMX" print "$source"
+    wait_for_cwd "$source" "cwd=$uri"
+    switch_client "$source" "$target"
+
+    expected=SWITCH_LAUNCH
+    if [[ "$host" == localhost ]]; then expected=SWITCH_REPORTED; fi
+    "$ZMX" run "$target" -d cat .cwd-proof
+    wait_for_output "$target" "$expected"
+
+    kill "$attach_pid" 2>/dev/null || true
+    wait "$attach_pid" 2>/dev/null || true
+  done
+}
