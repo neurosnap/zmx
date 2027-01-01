@@ -81,23 +81,27 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
     defer _ = lib_posix.fcntl(stdin_fd, lib_posix.F.SETFL, stdin_orig_flags) catch {};
 
     const detach_key_disabled = util.isDetachKeyDisabled();
+    var result: ?ClientResult = null;
+    var socket_writable = true;
 
     while (true) {
+        // Finish displaying output from this session before detaching or switching.
+        if (result != null and stdout_offset == stdout_buf.items.len) return result.?;
         poll_fds.clearRetainingCapacity();
 
         try poll_fds.append(gpa, .{
-            .fd = stdin_fd,
+            .fd = if (result == null and socket_writable) stdin_fd else -1,
             .events = lib_posix.POLL.IN,
             .revents = 0,
         });
 
         // Poll socket for read, and also for write if we have pending data
         var sock_events: i16 = lib_posix.POLL.IN;
-        if (sock_write_buf.items.len > 0) {
+        if (socket_writable and sock_write_buf.items.len > 0) {
             sock_events |= lib_posix.POLL.OUT;
         }
         try poll_fds.append(gpa, .{
-            .fd = client_sock_fd,
+            .fd = if (result == null) client_sock_fd else -1,
             .events = sock_events,
             .revents = 0,
         });
@@ -116,13 +120,15 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
 
         if (poll_fds.items[2].revents & lib_posix.POLL.IN != 0) {
             try signal.drainSignalPipe();
-            const next_size = ipc.getTerminalSize(lib_posix.STDOUT_FILENO);
-            try ipc.appendMessage(
-                gpa,
-                &sock_write_buf,
-                .Resize,
-                std.mem.asBytes(&next_size),
-            );
+            if (result == null and socket_writable) {
+                const next_size = ipc.getTerminalSize(lib_posix.STDOUT_FILENO);
+                try ipc.appendMessage(
+                    gpa,
+                    &sock_write_buf,
+                    .Resize,
+                    std.mem.asBytes(&next_size),
+                );
+            }
         }
 
         // Handle stdin -> socket (Input)
@@ -146,25 +152,25 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
                 } else {
                     std.log.info("eof stdin", .{});
                     // EOF on stdin
-                    return ClientResult{ .kind = .detach, .session_name = null };
+                    result = .{ .kind = .detach, .session_name = null };
                 }
             }
         }
 
         // Handle socket read (incoming Output messages from daemon)
-        if (poll_fds.items[1].revents & lib_posix.POLL.IN != 0) {
-            const n = read_buf.read(client_sock_fd) catch |err| {
-                if (err == error.WouldBlock) continue;
-                if (err == error.ConnectionResetByPeer or err == error.BrokenPipe) {
-                    return ClientResult{ .kind = .detach, .session_name = null };
-                }
+        // A closed socket can still have unread output. Keep reading until EOF.
+        const socket_read_flags = lib_posix.POLL.IN | lib_posix.POLL.HUP | lib_posix.POLL.ERR;
+        if (result == null and poll_fds.items[1].revents & socket_read_flags != 0) {
+            const n_opt: ?usize = read_buf.read(client_sock_fd) catch |err| blk: {
+                if (err == error.WouldBlock) break :blk null;
+                if (err == error.ConnectionResetByPeer or err == error.BrokenPipe) break :blk 0;
                 std.log.err("daemon read err={s}", .{@errorName(err)});
                 return err;
             };
-            if (n == 0) {
+            if (n_opt == 0) {
                 std.log.info("server closed connection", .{});
                 // Server closed connection
-                return ClientResult{ .kind = .detach, .session_name = null };
+                result = .{ .kind = .detach, .session_name = null };
             }
 
             while (read_buf.next()) |msg| {
@@ -190,13 +196,15 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
                         // Payload format: "session_name\ncwd" from the daemon
                         const newline_idx = std.mem.indexOfScalar(u8, msg.payload, '\n') orelse {
                             // No cwd provided (backward compat or old daemon)
-                            return ClientResult{ .kind = .switch_session, .session_name = try gpa.dupe(u8, msg.payload) };
+                            result = .{ .kind = .switch_session, .session_name = try gpa.dupe(u8, msg.payload) };
+                            break;
                         };
-                        return ClientResult{
+                        result = .{
                             .kind = .switch_session,
                             .session_name = try gpa.dupe(u8, msg.payload[0..newline_idx]),
                             .cwd = if (newline_idx + 1 < msg.payload.len) try gpa.dupe(u8, msg.payload[newline_idx + 1 ..]) else null,
                         };
+                        break;
                     },
                     else => {},
                 }
@@ -204,13 +212,15 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
         }
 
         // Handle socket write (flush buffered messages to daemon)
-        if (poll_fds.items[1].revents & lib_posix.POLL.OUT != 0) {
+        if (result == null and socket_writable and poll_fds.items[1].revents & lib_posix.POLL.OUT != 0) {
             if (sock_write_buf.items.len > 0) {
-                const n = lib_posix.write(client_sock_fd, sock_write_buf.items) catch |err| blk: {
+                const n: usize = lib_posix.write(client_sock_fd, sock_write_buf.items) catch |err| blk: {
                     if (err == error.WouldBlock) break :blk 0;
                     if (err == error.ConnectionResetByPeer or err == error.BrokenPipe) {
                         std.log.info("connection reset or broken pipe", .{});
-                        return ClientResult{ .kind = .detach, .session_name = null };
+                        // The daemon may have sent its final output before closing.
+                        socket_writable = false;
+                        break :blk 0;
                     }
                     return err;
                 };
@@ -235,9 +245,8 @@ pub fn clientLoop(client_sock_fd: i32, env_str: []const u8) !ClientResult {
             }
         }
 
-        if (poll_fds.items[1].revents & (lib_posix.POLL.HUP | lib_posix.POLL.ERR | lib_posix.POLL.NVAL) != 0) {
-            std.log.info("poll hup|err|nval", .{});
-            return ClientResult{ .kind = .detach, .session_name = null };
+        if (poll_fds.items[1].revents & lib_posix.POLL.NVAL != 0) {
+            result = .{ .kind = .detach, .session_name = null };
         }
     }
 }
