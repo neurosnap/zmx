@@ -717,11 +717,21 @@ pub const Daemon = struct {
     /// terminal would clear prompt lines expecting the shell to redraw them,
     /// but the shell's redraw goes to the PTY (forwarded to clients), not to
     /// this terminal, so the clearing only corrupts our snapshot state.
-    fn resizeTerm(gpa: std.mem.Allocator, term: *ghostty_vt.Terminal, cols: u16, rows: u16) !void {
+    fn resizeTerm(self: *Daemon, gpa: std.mem.Allocator, term: *ghostty_vt.Terminal, size: ipc.Resize) !void {
+        const changed = term.cols != size.cols or term.rows != size.rows;
         const saved = term.flags.shell_redraws_prompt;
         term.flags.shell_redraws_prompt = .false;
         defer term.flags.shell_redraws_prompt = saved;
-        try term.resize(gpa, .{ .cols = cols, .rows = rows });
+        try term.resize(gpa, .{ .cols = size.cols, .rows = size.rows });
+
+        // If the program asked for in-band size reports (DECSET 2048), send one.
+        if (changed and term.modes.get(.in_band_size_reports)) {
+            var buf: [32]u8 = undefined;
+            const report = std.fmt.bufPrint(&buf, "\x1b[48;{d};{d};{d};{d}t", .{
+                size.rows, size.cols, size.ypixel, size.xpixel,
+            }) catch unreachable;
+            self.queuePtyInput(gpa, report);
+        }
     }
 
     /// True while a client that sent .Init (a real `zmx attach`) is connected.
@@ -1059,7 +1069,7 @@ pub const Daemon = struct {
         // same, already-resized terminal; the PTY is resized below, so the
         // shell's own SIGWINCH redraw still arrives after the snapshot.
         if (is_leader) {
-            try resizeTerm(gpa, term, resize.cols, resize.rows);
+            try self.resizeTerm(gpa, term, resize);
         }
 
         if (self.has_pty_output) {
@@ -1119,7 +1129,7 @@ pub const Daemon = struct {
         const resize = std.mem.bytesToValue(ipc.Resize, payload);
         var ws = resize.winsize();
         _ = cross.ioctl(pty_fd, cross.TIOCSWINSZ, &ws);
-        try resizeTerm(gpa, term, resize.cols, resize.rows);
+        try self.resizeTerm(gpa, term, resize);
         std.log.debug("resize rows={d} cols={d}", .{ resize.rows, resize.cols });
     }
 
