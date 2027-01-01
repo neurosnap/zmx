@@ -54,6 +54,7 @@ nix run github:neurosnap/zmx
 - [Arch AUR tracking releases](https://aur.archlinux.org/packages/zmx)
 - [Arch AUR tracking git](https://aur.archlinux.org/packages/zmx-git)
 - [FreeBSD](https://www.freshports.org/sysutils/zmx/)
+- [OpenBSD](https://cvsweb.openbsd.org/ports/misc/zmx/)
 - [openSUSE Tumbleweed](https://software.opensuse.org/package/zmx)
 - [Gentoo (overlay)](https://codeberg.org/samuelhautamaki/samuelhautamaki-gentoo)
 - [zmx-rpm packaging](https://github.com/engie/zmx-rpm/)
